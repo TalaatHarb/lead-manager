@@ -4,10 +4,13 @@ import com.talaatharb.leadmanager.entity.SalesLead;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * Utility helpers for working with lead collections in Java and Groovy scripts.
@@ -40,6 +43,20 @@ public final class LeadUtils {
             unique.putIfAbsent(buildKey(lead), lead);
         }
         return new ArrayList<>(unique.values());
+    }
+
+    /** Reuse the conservative identity rule without modifying or merging existing records. */
+    public static List<SalesLead> newCandidates(Collection<SalesLead> existing, Collection<SalesLead> candidates) {
+        Set<String> identities = new HashSet<>();
+        existing.forEach(lead -> identities.add(buildKey(lead)));
+        List<SalesLead> added = new ArrayList<>();
+        for (SalesLead candidate : candidates) {
+            Objects.requireNonNull(candidate, "Discovery returned a null lead.");
+            if (identities.add(buildKey(candidate))) {
+                added.add(candidate);
+            }
+        }
+        return added;
     }
 
     private static String buildKey(SalesLead lead) {

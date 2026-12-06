@@ -2,7 +2,6 @@ package com.talaatharb.leadmanager.scraper;
 
 import com.talaatharb.leadmanager.entity.SalesLead;
 import org.jsoup.Connection;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
@@ -10,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -56,23 +56,18 @@ public class YCombinatorLeadFinder implements LeadFinder {
         String targetUrl = config.isAuthenticated() ? WAAS_URL : YC_JOBS_URL;
 
         try {
-            Connection conn = Jsoup.connect(targetUrl)
-                    .userAgent(config.getUserAgent())
-                    .timeout(config.getTimeoutMs())
-                    .followRedirects(true);
-            config.getCookies().forEach(conn::cookie);
+            Connection conn = ScraperHttp.connect(targetUrl, config);
 
             Document doc = conn.get();
             leads.addAll(parseYcJobsPage(doc));
 
             if (leads.isEmpty()) {
-                log.warn("YCombinatorLeadFinder: no leads parsed from {}. "
-                        + "Selectors may need updating if the page structure changed.", targetUrl);
+                ScraperHttp.requireResults(true, getName());
             } else {
                 log.info("YCombinatorLeadFinder found {} leads from {}", leads.size(), targetUrl);
             }
         } catch (IOException e) {
-            log.error("YCombinatorLeadFinder failed to fetch {}", targetUrl, e);
+            throw new UncheckedIOException("Y Combinator discovery failed.", e);
         }
 
         return leads;

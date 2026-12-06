@@ -11,6 +11,7 @@ module com.talaatharb.leadmanager {
 
     requires mapdb;
     requires org.jsoup;
+    requires com.google.gson;
 
     requires org.apache.groovy;
     requires org.apache.groovy.jsr223;

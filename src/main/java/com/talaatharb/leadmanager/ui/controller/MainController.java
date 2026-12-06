@@ -4,6 +4,7 @@ import com.talaatharb.leadmanager.entity.SalesLead;
 import com.talaatharb.leadmanager.repository.LeadRepository;
 import com.talaatharb.leadmanager.scraper.GithubTrendingLeadFinder;
 import com.talaatharb.leadmanager.scraper.HackerNewsLeadFinder;
+import com.talaatharb.leadmanager.scraper.HackerNewsSearchLeadFinder;
 import com.talaatharb.leadmanager.scraper.LeadFinder;
 import com.talaatharb.leadmanager.scraper.LinkedInLeadFinder;
 import com.talaatharb.leadmanager.scraper.ProductHuntLeadFinder;
@@ -12,12 +13,17 @@ import com.talaatharb.leadmanager.scraper.WellfoundLeadFinder;
 import com.talaatharb.leadmanager.scraper.YCombinatorLeadFinder;
 import com.talaatharb.leadmanager.scripting.GroovyScriptRunner;
 import com.talaatharb.leadmanager.service.BackgroundTaskService;
+import com.talaatharb.leadmanager.service.LeadDiscoveryService;
+import com.talaatharb.leadmanager.service.LeadSearch;
 import com.talaatharb.leadmanager.tracking.LeadFinderTracker;
 import com.talaatharb.leadmanager.ui.task.ScraperTask;
 import com.talaatharb.leadmanager.ui.view.CodeEditorView;
 import com.talaatharb.leadmanager.ui.view.GraphEditorView;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
+import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.scene.control.*;
@@ -29,11 +35,12 @@ import org.slf4j.LoggerFactory;
 import java.net.URL;
 import java.util.List;
 import java.util.ResourceBundle;
+import java.util.function.Predicate;
 
 /**
  * Main application controller wiring together all views and services.
  */
-public class MainController implements Initializable {
+public class MainController implements Initializable, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(MainController.class);
 
@@ -45,6 +52,8 @@ public class MainController implements Initializable {
     @FXML private TableColumn<SalesLead, String> colEmail;
     @FXML private TableColumn<SalesLead, String> colStatus;
     @FXML private TableColumn<SalesLead, String> colSource;
+    @FXML private TextField tfLeadSearch;
+    @FXML private ComboBox<SalesLead.LeadStatus> cbStatusFilter;
 
     @FXML private TextField tfName;
     @FXML private TextField tfCompany;
@@ -59,6 +68,16 @@ public class MainController implements Initializable {
     @FXML private TextArea taScraperLog;
     @FXML private Button btnCancelScraper;
     @FXML private ProgressIndicator scraperProgress;
+    @FXML private Button btnRunScraper;
+    @FXML private Button btnImportCandidates;
+    @FXML private TextField tfSearchQuery;
+    @FXML private Spinner<Integer> spLookbackDays;
+    @FXML private CheckBox cbTargetProfile;
+    @FXML private TextField tfAiTerms;
+    @FXML private TextField tfRevenueTerms;
+    @FXML private TextField tfPainTerms;
+    @FXML private TableView<SalesLead> discoveryTable;
+    @FXML private TextArea taEvidence;
 
     @FXML private BorderPane editorPane;
     @FXML private BorderPane graphPane;
@@ -70,6 +89,9 @@ public class MainController implements Initializable {
     private LeadFinderTracker leadFinderTracker;
     private BackgroundTaskService taskService;
     private ScraperTask activeScraperTask;
+    private Task<LeadDiscoveryService.ImportResult> activeImportTask;
+    private boolean closed;
+    private final LeadDiscoveryService discoveryService = new LeadDiscoveryService();
     private final ObservableList<SalesLead> leadData = FXCollections.observableArrayList();
 
     @Override
@@ -95,7 +117,16 @@ public class MainController implements Initializable {
         colStatus.setCellValueFactory(new PropertyValueFactory<>("status"));
         colSource.setCellValueFactory(new PropertyValueFactory<>("source"));
 
-        leadsTable.setItems(leadData);
+        FilteredList<SalesLead> filtered = new FilteredList<>(leadData);
+        Runnable updateFilter = () -> filtered.setPredicate(lead ->
+                LeadSearch.matchesText(lead, tfLeadSearch.getText())
+                        && (cbStatusFilter.getValue() == null || lead.getStatus() == cbStatusFilter.getValue()));
+        tfLeadSearch.textProperty().addListener((obs, old, value) -> updateFilter.run());
+        cbStatusFilter.valueProperty().addListener((obs, old, value) -> updateFilter.run());
+        cbStatusFilter.setItems(FXCollections.observableArrayList(SalesLead.LeadStatus.values()));
+        SortedList<SalesLead> sorted = new SortedList<>(filtered);
+        sorted.comparatorProperty().bind(leadsTable.comparatorProperty());
+        leadsTable.setItems(sorted);
         leadsTable.getSelectionModel().selectedItemProperty().addListener(
                 (obs, old, selected) -> populateForm(selected));
     }
@@ -107,13 +138,31 @@ public class MainController implements Initializable {
 
     private void setupScraperCombo() {
         cbScraper.setItems(FXCollections.observableArrayList(
-                "Hacker News Jobs",
-                "GitHub Trending",
-                "LinkedIn Jobs",
-                "Y Combinator Jobs",
-                "Product Hunt Today",
-                "Wellfound (AngelList)"));
-        cbScraper.setValue("Hacker News Jobs");
+                builtInLeadFinders().stream().map(LeadFinder::getName).toList()));
+        cbScraper.setValue("Hacker News Discussions");
+        tfSearchQuery.setText(ScraperConfig.defaultConfig().getSearchQuery());
+        tfSearchQuery.disableProperty().bind(cbScraper.valueProperty().isNotEqualTo("Hacker News Discussions"));
+        spLookbackDays.setValueFactory(new SpinnerValueFactory.IntegerSpinnerValueFactory(1, 3650, 365));
+        spLookbackDays.disableProperty().bind(tfSearchQuery.disableProperty());
+        tfAiTerms.setText(LeadSearch.AI_TERMS);
+        tfRevenueTerms.setText(LeadSearch.REVENUE_TERMS);
+        tfPainTerms.setText(LeadSearch.PAIN_TERMS);
+        tfAiTerms.disableProperty().bind(cbTargetProfile.selectedProperty().not());
+        tfRevenueTerms.disableProperty().bind(cbTargetProfile.selectedProperty().not());
+        tfPainTerms.disableProperty().bind(cbTargetProfile.selectedProperty().not());
+
+        TableColumn<SalesLead, String> name = new TableColumn<>("Candidate");
+        name.setCellValueFactory(new PropertyValueFactory<>("name"));
+        name.setPrefWidth(300);
+        TableColumn<SalesLead, String> website = new TableColumn<>("Evidence URL");
+        website.setCellValueFactory(new PropertyValueFactory<>("website"));
+        website.setPrefWidth(600);
+        discoveryTable.getColumns().add(name);
+        discoveryTable.getColumns().add(website);
+        discoveryTable.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        discoveryTable.getSelectionModel().selectedItemProperty().addListener((obs, old, lead) ->
+                taEvidence.setText(lead == null ? "" : lead.getName() + "\n"
+                        + lead.getWebsite() + "\n\n" + lead.getNotes()));
     }
 
     private void setupCodeEditor() {
@@ -134,6 +183,7 @@ public class MainController implements Initializable {
 
     private List<LeadFinder> builtInLeadFinders() {
         return List.of(
+                new HackerNewsSearchLeadFinder(),
                 new HackerNewsLeadFinder(),
                 new GithubTrendingLeadFinder(),
                 new LinkedInLeadFinder(),
@@ -181,24 +231,40 @@ public class MainController implements Initializable {
 
     @FXML
     private void handleRunScraper() {
-        if (activeScraperTask != null && activeScraperTask.isRunning()) {
-            taScraperLog.appendText("A scraper is already running. Cancel it first.\n");
+        if (activeScraperTask != null || activeImportTask != null) {
+            taScraperLog.appendText("Discovery or import is already in progress.\n");
             return;
         }
 
         String scraperName = cbScraper.getValue();
-        LeadFinder finder = switch (scraperName) {
-            case "GitHub Trending" -> new GithubTrendingLeadFinder();
-            case "LinkedIn Jobs" -> new LinkedInLeadFinder();
-            case "Y Combinator Jobs" -> new YCombinatorLeadFinder();
-            case "Product Hunt Today" -> new ProductHuntLeadFinder();
-            case "Wellfound (AngelList)" -> new WellfoundLeadFinder();
-            default -> new HackerNewsLeadFinder();
-        };
-
-        ScraperConfig config = ScraperConfig.defaultConfig();
-        ScraperTask task = new ScraperTask(finder, config);
+        LeadFinder finder = builtInLeadFinders().stream()
+                .filter(candidate -> candidate.getName().equals(scraperName)).findFirst().orElseThrow();
+        ScraperConfig config;
+        Predicate<SalesLead> criteria;
+        try {
+            ScraperConfig.Builder builder = ScraperConfig.builder();
+            if (finder instanceof HackerNewsSearchLeadFinder) {
+                builder.searchQuery(tfSearchQuery.getText()).lookbackDays(spLookbackDays.getValue());
+            }
+            config = builder.build();
+            if (cbTargetProfile.isSelected()
+                    && (tfAiTerms.getText().isBlank() || tfRevenueTerms.getText().isBlank()
+                    || tfPainTerms.getText().isBlank())) {
+                throw new IllegalArgumentException("Provide keywords for each signal group, or turn off signal filtering.");
+            }
+            criteria = cbTargetProfile.isSelected()
+                    ? LeadSearch.keywordGroups(tfAiTerms.getText(), tfRevenueTerms.getText(), tfPainTerms.getText())
+                    : lead -> true;
+        } catch (IllegalArgumentException e) {
+            showAlert("Invalid Search", e.getMessage());
+            return;
+        }
+        discoveryTable.getItems().clear();
+        taEvidence.clear();
+        ScraperTask task = new ScraperTask(finder, config, criteria);
         activeScraperTask = task;
+        btnRunScraper.setDisable(true);
+        btnImportCandidates.setDisable(true);
 
         // Unbind from any previous task before rebinding
         scraperProgress.visibleProperty().unbind();
@@ -220,56 +286,110 @@ public class MainController implements Initializable {
                 taScraperLog.appendText("Scheduled: " + finder.getName() + "\n"));
 
         task.setOnSucceeded(e -> {
-            List<SalesLead> found = task.getValue();
-            found.forEach(lead -> {
-                repository.save(lead);
-                leadData.add(lead);
-                taScraperLog.appendText("  + " + lead.getName() + " [" + lead.getWebsite() + "]\n");
-            });
-            taScraperLog.appendText("Done. Found " + found.size() + " leads.\n");
-            if (statusBar != null) {
-                statusBar.textProperty().unbind();
-                statusBar.setText("Done. Found " + found.size() + " leads.");
+            LeadDiscoveryService.DiscoveryResult result = task.getValue();
+            discoveryTable.getItems().setAll(result.candidates());
+            String message = "Fetched " + result.fetched() + "; "
+                    + result.candidates().size() + " unique signal matches. Nothing imported.";
+            taScraperLog.appendText(message + "\n");
+            if (result.candidates().isEmpty()) {
+                taScraperLog.appendText("No matches in this bounded search. Try another query, "
+                        + "a longer lookback, or adjust signal keywords.\n");
             }
-            scraperProgress.progressProperty().unbind();
-            scraperProgress.visibleProperty().unbind();
-            scraperProgress.setVisible(false);
-            scraperProgress.setProgress(0);
-            btnCancelScraper.disableProperty().unbind();
-            btnCancelScraper.setDisable(true);
+            finishScraper(message);
         });
 
         task.setOnFailed(e -> {
             Throwable ex = task.getException();
             log.error("Scraper '{}' failed", finder.getName(), ex);
-            taScraperLog.appendText("ERROR: " + (ex != null ? ex.getMessage() : "unknown error") + "\n");
-            if (statusBar != null) {
-                statusBar.textProperty().unbind();
-                statusBar.setText("Scraper failed.");
-            }
-            scraperProgress.progressProperty().unbind();
-            scraperProgress.visibleProperty().unbind();
-            scraperProgress.setVisible(false);
-            scraperProgress.setProgress(0);
-            btnCancelScraper.disableProperty().unbind();
-            btnCancelScraper.setDisable(true);
+            taScraperLog.appendText("ERROR: " + errorMessage(ex) + "\n");
+            finishScraper("Discovery failed. See the error in the log.");
         });
 
         task.setOnCancelled(e -> {
             taScraperLog.appendText("Cancelled: " + finder.getName() + "\n");
-            if (statusBar != null) {
-                statusBar.textProperty().unbind();
-                statusBar.setText("Scraper cancelled.");
-            }
-            scraperProgress.progressProperty().unbind();
-            scraperProgress.visibleProperty().unbind();
-            scraperProgress.setVisible(false);
-            scraperProgress.setProgress(0);
-            btnCancelScraper.disableProperty().unbind();
-            btnCancelScraper.setDisable(true);
+            finishScraper("Discovery cancelled. Nothing imported.");
         });
 
         taskService.submit(task);
+    }
+
+    private void finishScraper(String message) {
+        activeScraperTask = null;
+        statusBar.textProperty().unbind();
+        statusBar.setText(message);
+        scraperProgress.progressProperty().unbind();
+        scraperProgress.visibleProperty().unbind();
+        scraperProgress.setVisible(false);
+        scraperProgress.setProgress(0);
+        btnCancelScraper.disableProperty().unbind();
+        btnCancelScraper.setDisable(true);
+        btnRunScraper.setDisable(false);
+        btnImportCandidates.setDisable(discoveryTable.getItems().isEmpty());
+    }
+
+    @FXML
+    private void handleSelectAllCandidates() {
+        discoveryTable.getSelectionModel().selectAll();
+    }
+
+    @FXML
+    private void handleImportCandidates() {
+        if (activeScraperTask != null || activeImportTask != null) {
+            return;
+        }
+        List<SalesLead> selected = List.copyOf(discoveryTable.getSelectionModel().getSelectedItems());
+        if (selected.isEmpty()) {
+            showAlert("No Selection", "Review the evidence and select candidates to import.");
+            return;
+        }
+        Task<LeadDiscoveryService.ImportResult> task = new Task<>() {
+            @Override
+            protected LeadDiscoveryService.ImportResult call() {
+                return discoveryService.importCandidates(repository, selected);
+            }
+        };
+        activeImportTask = task;
+        btnRunScraper.setDisable(true);
+        btnImportCandidates.setDisable(true);
+        statusBar.setText("Importing reviewed candidates...");
+        task.setOnSucceeded(e -> {
+            var result = task.getValue();
+            discoveryTable.getItems().removeAll(selected);
+            loadLeads();
+            String message = "Imported " + result.added() + "; skipped " + result.duplicates() + " duplicates.";
+            taScraperLog.appendText(message + "\n");
+            finishImport(message);
+        });
+        task.setOnFailed(e -> {
+            log.error("Lead import failed", task.getException());
+            taScraperLog.appendText("IMPORT ERROR: " + errorMessage(task.getException()) + "\n");
+            finishImport("Import failed. Candidates retained for retry.");
+        });
+        taskService.submit(task);
+    }
+
+    private void finishImport(String message) {
+        activeImportTask = null;
+        btnRunScraper.setDisable(false);
+        btnImportCandidates.setDisable(discoveryTable.getItems().isEmpty());
+        statusBar.setText(message);
+    }
+
+    private String errorMessage(Throwable exception) {
+        if (exception == null) {
+            return "Unknown error.";
+        }
+        String message = exception.getMessage();
+        if (exception.getCause() != null) {
+            message += " " + exception.getCause().getMessage();
+        }
+        return message;
+    }
+
+    @FXML
+    private void handleClearLeadFilters() {
+        tfLeadSearch.clear();
+        cbStatusFilter.setValue(null);
     }
 
     @FXML
@@ -284,7 +404,10 @@ public class MainController implements Initializable {
     }
 
     private void populateForm(SalesLead lead) {
-        if (lead == null) return;
+        if (lead == null) {
+            clearForm();
+            return;
+        }
         tfName.setText(lead.getName());
         tfCompany.setText(lead.getCompany());
         tfEmail.setText(lead.getEmail());
@@ -319,8 +442,21 @@ public class MainController implements Initializable {
 
     @FXML
     private void handleExit() {
+        close();
+        javafx.application.Platform.exit();
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         if (activeScraperTask != null) {
             activeScraperTask.cancel();
+        }
+        if (activeImportTask != null) {
+            activeImportTask.cancel(false);
         }
         if (taskService != null) {
             taskService.close();
@@ -331,7 +467,6 @@ public class MainController implements Initializable {
         if (repository != null) {
             repository.close();
         }
-        javafx.application.Platform.exit();
     }
 
     private void showAlert(String title, String msg) {

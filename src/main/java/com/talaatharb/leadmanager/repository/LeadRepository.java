@@ -8,10 +8,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentMap;
 
@@ -30,50 +32,70 @@ public class LeadRepository implements AutoCloseable {
     private final ConcurrentMap<String, SalesLead> leadsMap;
 
     public LeadRepository() {
-        File dbFile = new File(DB_FILE);
-        dbFile.getParentFile().mkdirs();
+        this(Path.of(DB_FILE));
+    }
+
+    public LeadRepository(Path dbPath) {
+        File dbFile = dbPath.toFile();
+        File parent = dbFile.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IllegalStateException("Could not create lead storage directory: " + parent);
+        }
 
         this.db = DBMaker.fileDB(dbFile)
-                .fileMmapEnableIfSupported()
+                .fileChannelEnable()
                 .transactionEnable()
                 .closeOnJvmShutdown()
                 .make();
 
         this.leadsMap = db.hashMap("leads", Serializer.STRING, Serializer.JAVA).createOrOpen();
-        log.info("LeadRepository opened at {}", DB_FILE);
+        log.info("LeadRepository opened at {}", dbFile.getAbsolutePath());
     }
 
     /** Persist a new lead. */
-    public SalesLead save(SalesLead lead) {
-        lead.setUpdatedAt(LocalDateTime.now());
-        leadsMap.put(lead.getId(), lead);
-        db.commit();
+    public synchronized SalesLead save(SalesLead lead) {
+        saveAll(List.of(lead));
         log.debug("Saved lead {}", lead.getId());
         return lead;
     }
 
     /** Update an existing lead (same semantics as save). */
-    public SalesLead update(SalesLead lead) {
-        lead.setUpdatedAt(LocalDateTime.now());
-        leadsMap.put(lead.getId(), lead);
-        db.commit();
-        log.debug("Updated lead {}", lead.getId());
-        return lead;
+    public synchronized SalesLead update(SalesLead lead) {
+        return save(lead);
+    }
+
+    /** Commit an import once; never leave a partially imported batch after a storage failure. */
+    public synchronized void saveAll(List<SalesLead> leads) {
+        leads.forEach(lead -> Objects.requireNonNull(lead, "lead"));
+        try {
+            for (SalesLead lead : leads) {
+                lead.setUpdatedAt(LocalDateTime.now());
+                leadsMap.put(lead.getId(), lead);
+            }
+            db.commit();
+        } catch (RuntimeException e) {
+            try {
+                db.rollback();
+            } catch (RuntimeException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
     }
 
     /** Find a lead by its UUID. */
-    public Optional<SalesLead> findById(String id) {
+    public synchronized Optional<SalesLead> findById(String id) {
         return Optional.ofNullable(leadsMap.get(id));
     }
 
     /** Return all leads. */
-    public List<SalesLead> findAll() {
+    public synchronized List<SalesLead> findAll() {
         Collection<SalesLead> values = leadsMap.values();
         return new ArrayList<>(values);
     }
 
     /** Delete a lead by its UUID. Returns {@code true} if it existed. */
-    public boolean deleteById(String id) {
+    public synchronized boolean deleteById(String id) {
         boolean removed = leadsMap.remove(id) != null;
         if (removed) {
             db.commit();
@@ -83,12 +105,12 @@ public class LeadRepository implements AutoCloseable {
     }
 
     /** Total number of persisted leads. */
-    public long count() {
+    public synchronized long count() {
         return leadsMap.size();
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         db.close();
         log.info("LeadRepository closed");
     }

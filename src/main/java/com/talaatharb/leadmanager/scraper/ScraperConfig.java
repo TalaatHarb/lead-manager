@@ -38,6 +38,8 @@ public final class ScraperConfig {
 
     private final String userAgent;
     private final int timeoutMs;
+    private final String searchQuery;
+    private final int lookbackDays;
 
     // Authenticated scraping
     private final String username;
@@ -51,6 +53,8 @@ public final class ScraperConfig {
     private ScraperConfig(Builder b) {
         this.userAgent = b.userAgent;
         this.timeoutMs = b.timeoutMs;
+        this.searchQuery = b.searchQuery;
+        this.lookbackDays = b.lookbackDays;
         this.username  = b.username;
         this.password  = b.password;
         this.cookies   = Collections.unmodifiableMap(new HashMap<>(b.cookies));
@@ -79,6 +83,8 @@ public final class ScraperConfig {
     public static final class Builder {
         private String userAgent = DEFAULT_USER_AGENT;
         private int    timeoutMs = DEFAULT_TIMEOUT_MS;
+        private String searchQuery = "\"lovable\" \"paying customers\"";
+        private int lookbackDays = 365;
         private String username;
         private String password;
         private final Map<String, String> cookies = new HashMap<>();
@@ -92,6 +98,17 @@ public final class ScraperConfig {
 
         public Builder timeoutMs(int timeoutMs) {
             this.timeoutMs = timeoutMs;
+            return this;
+        }
+
+        /** Search text for query-capable sources; listing scrapers ignore it. */
+        public Builder searchQuery(String searchQuery) {
+            this.searchQuery = searchQuery;
+            return this;
+        }
+
+        public Builder lookbackDays(int lookbackDays) {
+            this.lookbackDays = lookbackDays;
             return this;
         }
 
@@ -124,6 +141,21 @@ public final class ScraperConfig {
         }
 
         public ScraperConfig build() {
+            if (userAgent == null || userAgent.isBlank()) {
+                throw new IllegalArgumentException("User agent must not be blank.");
+            }
+            if (timeoutMs <= 0) {
+                throw new IllegalArgumentException("Timeout must be positive.");
+            }
+            if (searchQuery == null || searchQuery.isBlank()) {
+                throw new IllegalArgumentException("Search query must not be blank.");
+            }
+            if (lookbackDays < 1 || lookbackDays > 3650) {
+                throw new IllegalArgumentException("Lookback must be between 1 and 3650 days.");
+            }
+            if (proxyHost != null && (proxyHost.isBlank() || proxyPort < 1 || proxyPort > 65535)) {
+                throw new IllegalArgumentException("Proxy requires a host and a port between 1 and 65535.");
+            }
             return new ScraperConfig(this);
         }
     }

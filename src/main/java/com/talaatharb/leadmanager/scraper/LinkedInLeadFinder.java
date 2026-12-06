@@ -2,7 +2,6 @@ package com.talaatharb.leadmanager.scraper;
 
 import com.talaatharb.leadmanager.entity.SalesLead;
 import org.jsoup.Connection;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
@@ -10,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -19,7 +19,7 @@ import java.util.List;
  * <h3>Guest mode</h3>
  * LinkedIn heavily guards its HTML behind JavaScript rendering and bot-detection.
  * The guest scraping path requests the publicly accessible job search endpoint and
- * parses whatever static HTML LinkedIn serves.  Results may be limited or empty
+ * parses whatever static HTML LinkedIn serves.  Results may be limited or unavailable
  * depending on LinkedIn's current bot-mitigation posture.
  *
  * <h3>Authenticated mode</h3>
@@ -73,8 +73,7 @@ public class LinkedInLeadFinder implements LeadFinder {
 
     /**
      * Guest scrape: fetch the public jobs search page and parse job cards.
-     * LinkedIn may return an anti-bot challenge page; in that case an empty
-     * list is returned and a warning is logged.
+     * An anti-bot challenge or unrecognized page is reported as a failure.
      */
     private List<SalesLead> scrapeGuest(ScraperConfig config) {
         List<SalesLead> leads = new ArrayList<>();
@@ -84,10 +83,7 @@ public class LinkedInLeadFinder implements LeadFinder {
             // LinkedIn public job cards (as of 2024-Q2)
             Elements cards = doc.select("div.base-card");
             if (cards.isEmpty()) {
-                log.warn("LinkedInLeadFinder (guest): no job cards found – "
-                        + "LinkedIn may be serving a bot-challenge page. "
-                        + "Consider supplying an authenticated session cookie.");
-                return leads;
+                ScraperHttp.requireResults(true, getName());
             }
 
             for (Element card : cards) {
@@ -105,8 +101,9 @@ public class LinkedInLeadFinder implements LeadFinder {
                 leads.add(lead);
             }
         } catch (IOException e) {
-            log.error("LinkedInLeadFinder (guest) failed", e);
+            throw new UncheckedIOException("LinkedIn guest search failed.", e);
         }
+        ScraperHttp.requireResults(leads.isEmpty(), getName());
         return leads;
     }
 
@@ -141,18 +138,14 @@ public class LinkedInLeadFinder implements LeadFinder {
                 leads.add(lead);
             }
         } catch (IOException e) {
-            log.error("LinkedInLeadFinder (authenticated) failed", e);
+            throw new UncheckedIOException("LinkedIn authenticated search failed.", e);
         }
+        ScraperHttp.requireResults(leads.isEmpty(), getName());
         return leads;
     }
 
     private Connection buildConnection(String url, ScraperConfig config) {
-        Connection conn = Jsoup.connect(url)
-                .userAgent(config.getUserAgent())
-                .timeout(config.getTimeoutMs())
-                .followRedirects(true);
-        config.getCookies().forEach(conn::cookie);
-        return conn;
+        return ScraperHttp.connect(url, config);
     }
 
     private String text(Element parent, String cssQuery) {

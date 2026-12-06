@@ -39,6 +39,12 @@
                             <Button text="Save"   onAction="#handleSave"/>
                             <Button text="Delete" onAction="#handleDelete"/>
                         </HBox>
+                        <HBox spacing="6">
+                            <Label text="Search:" labelFor="$tfLeadSearch"/>
+                            <TextField fx:id="tfLeadSearch" promptText="Name, company, email or notes" HBox.hgrow="ALWAYS"/>
+                            <ComboBox fx:id="cbStatusFilter" promptText="All statuses"/>
+                            <Button text="Clear filters" onAction="#handleClearLeadFilters"/>
+                        </HBox>
                         <TableView fx:id="leadsTable" VBox.vgrow="ALWAYS">
                             <columns>
                                 <TableColumn fx:id="colName"    text="Name"    prefWidth="160"/>
@@ -97,13 +103,40 @@
                     <padding><Insets top="12" right="12" bottom="12" left="12"/></padding>
                     <HBox spacing="10" alignment="CENTER_LEFT">
                         <Label text="Scraper:"/>
-                        <ComboBox fx:id="cbScraper" prefWidth="200"/>
-                        <Button text="Run" onAction="#handleRunScraper"/>
+                        <ComboBox fx:id="cbScraper" prefWidth="230"/>
+                        <Button fx:id="btnRunScraper" text="Find candidates" onAction="#handleRunScraper"/>
                         <Button fx:id="btnCancelScraper" text="Cancel" onAction="#handleCancelScraper" disable="true"/>
                         <ProgressIndicator fx:id="scraperProgress" prefWidth="24" prefHeight="24" visible="false"/>
                     </HBox>
-                    <TextArea fx:id="taScraperLog" VBox.vgrow="ALWAYS" editable="false"
-                              wrapText="true" prefRowCount="20"
+                    <HBox spacing="10" alignment="CENTER_LEFT">
+                        <Label text="Discussion query:" labelFor="$tfSearchQuery"/>
+                        <TextField fx:id="tfSearchQuery" HBox.hgrow="ALWAYS"/>
+                        <Label text="Lookback days:" labelFor="$spLookbackDays"/>
+                        <Spinner fx:id="spLookbackDays" prefWidth="100"/>
+                    </HBox>
+                    <CheckBox fx:id="cbTargetProfile" text="Require AI-build, revenue and development/scaling keyword signals" selected="true"/>
+                    <GridPane hgap="10" vgap="6">
+                        <columnConstraints>
+                            <ColumnConstraints minWidth="110"/>
+                            <ColumnConstraints hgrow="ALWAYS"/>
+                        </columnConstraints>
+                        <Label text="AI-build terms:" labelFor="$tfAiTerms" GridPane.rowIndex="0"/>
+                        <TextField fx:id="tfAiTerms" GridPane.rowIndex="0" GridPane.columnIndex="1"/>
+                        <Label text="Revenue terms:" labelFor="$tfRevenueTerms" GridPane.rowIndex="1"/>
+                        <TextField fx:id="tfRevenueTerms" GridPane.rowIndex="1" GridPane.columnIndex="1"/>
+                        <Label text="Pain terms:" labelFor="$tfPainTerms" GridPane.rowIndex="2"/>
+                        <TextField fx:id="tfPainTerms" GridPane.rowIndex="2" GridPane.columnIndex="1"/>
+                    </GridPane>
+                    <Label text="Quote query phrases for precise discussion search. Signal terms are comma-separated alternatives; all three groups required. Matches are NOT verified leads. Review the author's text and date. At most 300 discussion hits scanned." wrapText="true"/>
+                    <TableView fx:id="discoveryTable" VBox.vgrow="ALWAYS" prefHeight="160"/>
+                    <TextArea fx:id="taEvidence" editable="false" wrapText="true" prefRowCount="5"/>
+                    <HBox spacing="10">
+                        <Button text="Select all" onAction="#handleSelectAllCandidates"/>
+                        <Button fx:id="btnImportCandidates" text="Import selected" onAction="#handleImportCandidates" disable="true"/>
+                        <Label text="Imports skip exact identities without overwriting existing notes or status."/>
+                    </HBox>
+                    <TextArea fx:id="taScraperLog" editable="false"
+                              wrapText="true" prefRowCount="4"
                               style="-fx-font-family: monospace;"/>
                 </VBox>
             </Tab>

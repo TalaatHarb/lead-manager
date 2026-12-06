@@ -2,7 +2,6 @@ package com.talaatharb.leadmanager.scraper;
 
 import com.talaatharb.leadmanager.entity.SalesLead;
 import org.jsoup.Connection;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
@@ -10,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,28 +50,20 @@ public class ProductHuntLeadFinder implements LeadFinder {
     public List<SalesLead> findLatestHotLeads(ScraperConfig config) {
         List<SalesLead> leads = new ArrayList<>();
         try {
-            Connection conn = Jsoup.connect(PH_TODAY_URL)
-                    .userAgent(config.getUserAgent())
-                    .timeout(config.getTimeoutMs())
-                    .followRedirects(true)
+            Connection conn = ScraperHttp.connect(PH_TODAY_URL, config)
                     // Product Hunt requires an Accept header or it returns 403
                     .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     .header("Accept-Language", "en-US,en;q=0.5");
-            config.getCookies().forEach(conn::cookie);
-
             Document doc = conn.get();
             leads.addAll(parseProductHuntPage(doc));
 
             if (leads.isEmpty()) {
-                log.warn("ProductHuntLeadFinder: no leads parsed. "
-                        + "The page may be fully client-side rendered. "
-                        + "Consider integrating the Product Hunt GraphQL API "
-                        + "(https://api.producthunt.com/v2/api/graphql) for stable results.");
+                ScraperHttp.requireResults(true, getName());
             } else {
                 log.info("ProductHuntLeadFinder found {} leads", leads.size());
             }
         } catch (IOException e) {
-            log.error("ProductHuntLeadFinder failed", e);
+            throw new UncheckedIOException("Product Hunt discovery failed.", e);
         }
         return leads;
     }
@@ -102,7 +94,7 @@ public class ProductHuntLeadFinder implements LeadFinder {
 
         for (Element product : products) {
             String name    = product.text().trim();
-            String url     = "https://www.producthunt.com" + product.attr("href");
+            String url     = product.absUrl("href");
             String tagline = "";
 
             // Try to grab the tagline from a sibling element

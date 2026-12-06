@@ -3,9 +3,10 @@ package com.talaatharb.leadmanager.ui.task;
 import com.talaatharb.leadmanager.entity.SalesLead;
 import com.talaatharb.leadmanager.scraper.LeadFinder;
 import com.talaatharb.leadmanager.scraper.ScraperConfig;
+import com.talaatharb.leadmanager.service.LeadDiscoveryService;
 import javafx.concurrent.Task;
 
-import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * A JavaFX {@link Task} that runs a {@link LeadFinder} on a background thread.
@@ -21,29 +22,36 @@ import java.util.List;
  * in-flight network request; the task will stop producing results only after
  * the current request completes.
  */
-public class ScraperTask extends Task<List<SalesLead>> {
+public class ScraperTask extends Task<LeadDiscoveryService.DiscoveryResult> {
 
     private final LeadFinder finder;
     private final ScraperConfig config;
+    private final Predicate<SalesLead> criteria;
 
     public ScraperTask(LeadFinder finder, ScraperConfig config) {
+        this(finder, config, lead -> true);
+    }
+
+    public ScraperTask(LeadFinder finder, ScraperConfig config, Predicate<SalesLead> criteria) {
         this.finder = finder;
         this.config = config;
+        this.criteria = criteria;
         updateTitle(finder.getName());
         updateMessage("Waiting to start\u2026");
     }
 
     @Override
-    protected List<SalesLead> call() {
+    protected LeadDiscoveryService.DiscoveryResult call() {
         updateMessage("Running: " + finder.getName() + " \u2026");
         updateProgress(-1, 1); // indeterminate while running
-        List<SalesLead> results = finder.findLatestHotLeads(config);
+        LeadDiscoveryService.DiscoveryResult results =
+                new LeadDiscoveryService().discover(finder, config, criteria);
         if (isCancelled()) {
             updateMessage("Cancelled.");
-            return List.of();
+            return null;
         }
         updateProgress(1, 1);
-        updateMessage("Done. Found " + results.size() + " leads.");
+        updateMessage("Fetched " + results.fetched() + "; " + results.candidates().size() + " candidates.");
         return results;
     }
 }

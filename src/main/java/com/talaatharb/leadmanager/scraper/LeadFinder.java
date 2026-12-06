@@ -23,6 +23,8 @@ public interface LeadFinder {
      *
      * @param config scraper configuration (credentials, cookies, timeouts, …)
      * @return a non-null, possibly empty list of discovered {@link SalesLead} objects
+     * @throws RuntimeException if the source is unavailable, unsupported, or cannot be parsed;
+     *         an empty list represents a successful search with no matches, not a source failure
      */
     List<SalesLead> findLatestHotLeads(ScraperConfig config);
 
