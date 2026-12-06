@@ -34,7 +34,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           $env:MAVEN_OPTS="--add-opens java.base/java.lang=ALL-UNNAMED"
-          mvn verify -B -Djava.awt.headless=true -Dtestfx.robot=glass -Dtestfx.headless=true -Dprism.order=sw -Dprism.text=t2k -Dglass.platform=Monocle -Dmonocle.platform=Headless
+          mvn verify -B "-Djava.awt.headless=true" "-Dtestfx.robot=glass" "-Dtestfx.headless=true" "-Dprism.order=sw" "-Dprism.text=t2k" "-Dglass.platform=Monocle" "-Dmonocle.platform=Headless"
         shell: pwsh
 
       - name: Rename JAR with tag version
